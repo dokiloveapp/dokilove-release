@@ -94,6 +94,41 @@ async function appendDiagnostic(stream, source, chunk, budget) {
   }
 }
 
+// Private helpers may report phase durations as `::timing:: <phase> <seconds>s`. Only
+// lines that match this exact shape reach the public log, as `Timing: <phase> <n>s`;
+// everything else, including any other content on the same stream, stays encrypted.
+const TIMING_LINE = /^::timing:: ([a-z0-9][a-z0-9._-]{0,47}) ([0-9]{1,5})s$/;
+
+export function createTimingForwarder(write = (text) => process.stdout.write(text)) {
+  let pending = "";
+  let discarding = false;
+  const emit = (line) => {
+    const match = TIMING_LINE.exec(line.endsWith("\r") ? line.slice(0, -1) : line);
+    if (match) write("Timing: " + match[1] + " " + match[2] + "s\n");
+  };
+  return {
+    push(chunk) {
+      pending += Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
+      let index;
+      while ((index = pending.indexOf("\n")) >= 0) {
+        if (!discarding) emit(pending.slice(0, index));
+        discarding = false;
+        pending = pending.slice(index + 1);
+      }
+      // A timing line is short; drop the rest of any longer line unread.
+      if (pending.length > 128) {
+        pending = "";
+        discarding = true;
+      }
+    },
+    flush() {
+      if (pending && !discarding) emit(pending);
+      pending = "";
+      discarding = false;
+    },
+  };
+}
+
 async function runPrivateProcess({
   command,
   args,
@@ -110,6 +145,8 @@ async function runPrivateProcess({
   });
   let stdoutOutput = "";
   const returnedOutputLimit = 256;
+  const stdoutTimings = createTimingForwarder();
+  const stderrTimings = createTimingForwarder();
   const pending = [
     (async () => {
       for await (const chunk of child.stdout) {
@@ -118,13 +155,17 @@ async function runPrivateProcess({
             .toString("utf8")
             .slice(0, returnedOutputLimit - stdoutOutput.length);
         }
+        stdoutTimings.push(chunk);
         await appendDiagnostic(logStream, "stdout", chunk, budget);
       }
+      stdoutTimings.flush();
     })(),
     (async () => {
       for await (const chunk of child.stderr) {
+        stderrTimings.push(chunk);
         await appendDiagnostic(logStream, "stderr", chunk, budget);
       }
+      stderrTimings.flush();
     })(),
   ];
   const result = await new Promise((resolveChild, rejectChild) => {
