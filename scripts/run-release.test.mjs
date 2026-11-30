@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 import { openEnvelope, sealEnvelope } from "./bridge.mjs";
-import { runCli, runHostedRelease } from "./run-release.mjs";
+import { createTimingForwarder, runCli, runHostedRelease } from "./run-release.mjs";
 
 const key = Buffer.alloc(32, 0x58);
 const sha = "b".repeat(40);
@@ -411,4 +411,17 @@ test("the CLI catches a rejected encrypted run without exposing the exception", 
   assert.deepEqual(publicMessages, [
     "Release failed before encrypted diagnostics could be saved.",
   ]);
+});
+
+test("only exact timing lines from private helpers reach the public log", () => {
+  const written = [];
+  const forwarder = createTimingForwarder((text) => written.push(text));
+  forwarder.push("private config=" + privateValue + "\n::timing:: install 4");
+  forwarder.push("2s\n::timing:: Build 3s\n::timing:: next-build 9s trailing\n");
+  forwarder.push("prefix ::timing:: push 5s\n::timing:: " + privateValue + " x\n");
+  forwarder.push("x".repeat(300) + "::timing:: hidden 1s");
+  forwarder.push("\n::timing:: deploy 7s\r\n::timing:: tail 1s");
+  forwarder.flush();
+  assert.deepEqual(written, ["Timing: install 42s\n", "Timing: deploy 7s\n", "Timing: tail 1s\n"]);
+  assert.ok(!written.join("").includes(privateValue));
 });
