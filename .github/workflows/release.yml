@@ -21,8 +21,10 @@ on:
 permissions:
   contents: read
 
+# One lane per component (opaque number from the private dispatcher): the same component stays
+# serialized, different components build in parallel. Host-side locks serialize the deploy step.
 concurrency:
-  group: release-production
+  group: release-production-lane-${{ inputs.lane }}
   cancel-in-progress: false
 
 jobs:
