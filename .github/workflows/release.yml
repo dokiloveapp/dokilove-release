@@ -12,6 +12,11 @@ on:
         description: Encrypted release request
         type: string
         required: true
+      lane:
+        description: Opaque release lane number used for concurrency (never a component name)
+        type: string
+        required: false
+        default: '0'
 
 permissions:
   contents: read
